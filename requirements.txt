@@ -4,3 +4,4 @@ gunicorn
 google-cloud-aiplatform
 pydantic
 google-cloud-bigquery
+mcp
