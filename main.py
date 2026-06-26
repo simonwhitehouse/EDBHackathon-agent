@@ -23,9 +23,16 @@ class UserInput(BaseModel):
     balance: float
 
 
+class ChatInput(BaseModel):
+    message: str
+    income: float = 75000
+    age: int = 35
+    balance: float = 15000
+
+
 @app.get("/")
 def root():
-    return {"status": "LendGuard AI running with BigQuery ML + Vertex AI"}
+    return {"status": "Simon Said running with BigQuery ML + Vertex AI"}
 
 
 def clean_json(text):
@@ -38,7 +45,7 @@ def clean_json(text):
 
 def call_vertex_agent(agent_name: str, prompt: str):
     full_prompt = f"""
-You are the {agent_name} in LendGuard AI.
+You are the {agent_name} in Simon Said, an AI financial coaching system.
 
 Rules:
 - Return ONLY valid JSON
@@ -46,7 +53,9 @@ Rules:
 - No backticks
 - Use GBP (£)
 - Be conservative
-- Do not change calculated numbers
+- Do not guarantee approval
+- Do not claim to be a regulated financial adviser
+- Do not change calculated numbers unless asked to explain them
 
 {prompt}
 """
@@ -58,7 +67,7 @@ def validation_agent(data: UserInput):
     return {
         "income": max(data.income, 0),
         "age": max(int(data.age), 18),
-        "balance": max(data.balance, 0)
+        "balance": max(data.balance, 0),
     }
 
 
@@ -72,7 +81,7 @@ def affordability_agent(profile):
         "monthly_income": round(monthly_income),
         "safe_monthly_payment": round(safe_monthly_payment),
         "estimated_capacity": round(estimated_capacity + savings_support),
-        "affordability_summary": "Calculated using conservative affordability guardrails."
+        "affordability_summary": "Calculated using conservative affordability guardrails.",
     }
 
 
@@ -112,7 +121,6 @@ def bigquery_credit_score_agent(profile):
 
     confidence = probs.get(predicted_label, 0.0)
 
-    # Convert model confidence into a simple score
     if predicted_label == "low":
         risk_score = 70 + int(confidence * 30)
     elif predicted_label == "medium":
@@ -127,7 +135,7 @@ def bigquery_credit_score_agent(profile):
         "risk_score": risk_score,
         "model_confidence": round(confidence, 3),
         "model_probabilities": probs,
-        "source": "BigQuery ML custom model"
+        "source": "BigQuery ML custom model",
     }
 
 
@@ -146,11 +154,11 @@ def loan_recommendation_agent(profile, affordability, risk):
     loans = {
         "low": round(max_loan * 0.5),
         "medium": round(max_loan * 0.75),
-        "high": max_loan
+        "high": max_loan,
     }
 
     prompt = f"""
-Review this guarded recommendation.
+Review this guarded loan recommendation.
 
 Profile:
 {profile}
@@ -177,8 +185,8 @@ Return JSON:
         "recommended_band": vertex_response.get("recommended_band", "medium"),
         "recommendation_reason": vertex_response.get(
             "recommendation_reason",
-            "Recommendation generated using BigQuery ML risk prediction and affordability guardrails."
-        )
+            "Recommendation generated using BigQuery ML risk prediction and affordability guardrails.",
+        ),
     }
 
 
@@ -235,7 +243,7 @@ def scenario_agent(profile):
     improved_profile = {
         "income": profile["income"] + 5000,
         "age": profile["age"],
-        "balance": profile["balance"] + 3000
+        "balance": profile["balance"] + 3000,
     }
 
     improved_affordability = affordability_agent(improved_profile)
@@ -243,7 +251,7 @@ def scenario_agent(profile):
     improved_loan = loan_recommendation_agent(
         improved_profile,
         improved_affordability,
-        improved_risk
+        improved_risk,
     )
 
     prompt = f"""
@@ -272,15 +280,65 @@ Return JSON:
     return {
         "scenario": scenario_text.get(
             "scenario",
-            "If income increased by £5,000 and savings increased by £3,000."
+            "If income increased by £5,000 and savings increased by £3,000.",
         ),
         "projected_risk": improved_risk["risk"],
         "projected_score": improved_risk["risk_score"],
         "projected_loan_estimates": improved_loan["loan_estimates"],
         "projected_improvement": scenario_text.get(
             "projected_improvement",
-            "The customer would have a stronger affordability profile."
+            "The customer would have a stronger affordability profile.",
+        ),
+    }
+
+
+def chat_agent(chat: ChatInput):
+    profile = validation_agent(
+        UserInput(
+            income=chat.income,
+            age=chat.age,
+            balance=chat.balance,
         )
+    )
+
+    affordability = affordability_agent(profile)
+    risk = bigquery_credit_score_agent(profile)
+    loan = loan_recommendation_agent(profile, affordability, risk)
+
+    prompt = f"""
+You are Simon Said, a friendly AI financial coach inside a banking app.
+
+The customer asked:
+"{chat.message}"
+
+Customer profile:
+{profile}
+
+Affordability:
+{affordability}
+
+Risk:
+{risk}
+
+Loan recommendation:
+{loan}
+
+Answer conversationally in plain English.
+
+Rules:
+- Use GBP (£)
+- Be helpful and encouraging
+- Do not say you are a financial adviser
+- Do not guarantee approval
+- Keep answer under 120 words
+"""
+
+    response = model.generate_content(prompt)
+
+    return {
+        "reply": response.text.strip(),
+        "risk": risk,
+        "loan_recommendation": loan,
     }
 
 
@@ -302,5 +360,10 @@ def analyze(data: UserInput):
         "loan_recommendation": loan,
         "explanation": explanation,
         "coaching": coaching,
-        "scenario": scenario
+        "scenario": scenario,
     }
+
+
+@app.post("/chat")
+def chat(chat: ChatInput):
+    return chat_agent(chat)
